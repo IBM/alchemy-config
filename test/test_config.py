@@ -13,6 +13,7 @@ import json
 import os
 import re
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -172,6 +173,27 @@ class TestConfig(unittest.TestCase):
 
         # should be desired value now
         self.assertEqual(good_yaml.key1.key2.int_key, 123454321)
+
+    def test_list_env_var_override(self):
+        """List values can be overridden with a YAML list in an env var."""
+        with mock.patch.dict(
+            os.environ,
+            {"FOO": "[a,b,c]", "NESTED_BAR": "[1, 2.5, true, {x: 1}]"},
+        ):
+            cfg = aconfig.Config({"foo": [], "nested": {"bar": [0]}})
+        self.assertEqual(cfg.foo, ["a", "b", "c"])
+        self.assertEqual(cfg.nested.bar[:3], [1, 2.5, True])
+        self.assertEqual(cfg.nested.bar[3].x, 1)
+
+    def test_list_env_var_override_rejects_non_list(self):
+        """A non-list env var for a list config value is an error, not ignored."""
+        with mock.patch.dict(os.environ, {"FOO": "not-a-list", "PATH": "/usr/bin"}):
+            cfg = aconfig.Config({"foo": ["default"], "path": []})
+            self.assertEqual(cfg.foo, ["default"])
+            self.assertEqual(cfg.path, [])
+        with mock.patch.dict(os.environ, {"FOO": "[a, b"}):
+            with self.assertRaises(ValueError):
+                aconfig.Config({"foo": []})
 
     def test__env_var_from_key_pass(self):
         '''Test that the class correctly converts to env-var-like keys (all caps, _ separated)
