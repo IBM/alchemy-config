@@ -302,6 +302,32 @@ class Config(AttributeAccessDict):
         # last chance -- return as string
         return str(candidate_value)
 
+    @staticmethod
+    def _eval_list_value(candidate_value: str, env_var_key: str) -> Optional[List[Any]]:
+        """Parse an env. var. override for a list config value as YAML.
+
+        For example, ``FOO="[a,b,c]"`` overrides ``foo: []`` with
+        ``["a", "b", "c"]``. A value that does not parse to a list raises
+        ``ValueError`` instead of being silently ignored.
+        """
+        if not candidate_value.strip().startswith("["):
+            # Not a list override attempt (e.g. an ambient PATH matching a
+            # list key named "path"): leave the default in place.
+            return None
+        try:
+            parsed = yaml.safe_load(candidate_value)
+        except yaml.YAMLError as err:
+            raise ValueError(
+                "Environment variable {0} must contain a YAML list, "
+                "got: {1!r}".format(env_var_key, candidate_value)
+            ) from err
+        if not isinstance(parsed, list):
+            raise ValueError(
+                "Environment variable {0} must contain a YAML list, "
+                "got: {1!r}".format(env_var_key, candidate_value)
+            )
+        return parsed
+
     def _update_with_env_vars(
         self, default_dict: Dict[str, Any], prefix: Optional[str] = None
     ) -> Dict[str, Any]:
@@ -329,17 +355,18 @@ class Config(AttributeAccessDict):
                     default_val, full_key
                 )
 
-            # step 3: skip env. var. process for lists
-            elif isinstance(default_val, list):
-                continue
-
-            # step 4: get environment variable key to look for
+            # step 3: get environment variable key to look for
             env_var_key = self._env_var_from_key(full_key)
 
-            # step 5: obtain the environment variable & convert to correct type if possible
+            # step 4: obtain the environment variable & convert to correct type if possible
             env_var_val = os.environ.get(env_var_key)
             if env_var_val is not None:
-                env_var_val = self._eval_value(env_var_val)
+                if isinstance(default_val, list):
+                    env_var_val = self._eval_list_value(env_var_val, env_var_key)
+                    if env_var_val is None:
+                        continue
+                else:
+                    env_var_val = self._eval_value(env_var_val)
 
                 # step 5: update default_dict with value
                 default_dict[default_key] = env_var_val
